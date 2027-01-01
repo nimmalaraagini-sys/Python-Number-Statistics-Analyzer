@@ -1,0 +1,8 @@
+NUMBER ANALYZER
+
+Input: 1234
+
+Positive Number
+Even Number
+Number of digits: 4
+Sum of digits: 10
