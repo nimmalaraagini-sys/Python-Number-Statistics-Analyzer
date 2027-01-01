@@ -1,834 +1,793 @@
 
+import re
+from io import BytesIO
+from collections import Counter
+from datetime import datetime
+
 import streamlit as st
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
-import re
-from collections import Counter
 
-# ==========================================
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.enums import TA_CENTER
+from reportlab.platypus import (
+    SimpleDocTemplate,
+    Paragraph,
+    Spacer,
+    Table,
+    TableStyle
+)
+
+
+# --------------------------------------------------
 # PAGE CONFIGURATION
-# ==========================================
+# --------------------------------------------------
 
 st.set_page_config(
-    page_title="StatIQ | Data Analytics",
+    page_title="StatIQ | Python Number & Statistics Analyzer",
     page_icon="📊",
     layout="wide"
 )
 
-# ==========================================
+
+# --------------------------------------------------
 # CUSTOM CSS
-# ==========================================
+# --------------------------------------------------
 
 st.markdown("""
 <style>
-.stApp {
-    background-color: #F4F7FB;
-}
+    .stApp {
+        background-color: #f4f7fb;
+    }
 
-[data-testid="stSidebar"] {
-    background-color: #14213D;
-}
+    [data-testid="stSidebar"] {
+        background-color: #10243a;
+    }
 
-[data-testid="stSidebar"] * {
-    color: white !important;
-}
+    [data-testid="stSidebar"] * {
+        color: white;
+    }
 
-.main-title {
-    font-size: 36px;
-    font-weight: 800;
-    color: #14213D;
-}
+    .main-title {
+        color: #10243a;
+        font-size: 42px;
+        font-weight: 800;
+        margin-bottom: 0;
+    }
 
-.subtitle {
-    color: #64748B;
-    font-size: 16px;
-    margin-bottom: 25px;
-}
+    .subtitle {
+        color: #526579;
+        font-size: 17px;
+        margin-top: 5px;
+    }
 
-.metric-card {
-    background-color: white;
-    padding: 18px;
-    border-radius: 13px;
-    border: 1px solid #E2E8F0;
-    margin-bottom: 12px;
-}
+    .section-title {
+        color: #10243a;
+        font-size: 25px;
+        font-weight: 700;
+    }
 
-.metric-label {
-    color: #64748B;
-    font-size: 14px;
-}
+    .info-card {
+        background-color: white;
+        padding: 20px;
+        border-radius: 12px;
+        border: 1px solid #e3eaf2;
+        margin-bottom: 12px;
+    }
 
-.metric-value {
-    color: #14213D;
-    font-size: 25px;
-    font-weight: 750;
-    overflow-wrap: anywhere;
-}
+    div[data-testid="stMetric"] {
+        background-color: white;
+        padding: 15px;
+        border-radius: 10px;
+        border: 1px solid #e3eaf2;
+    }
 
-div.stButton > button {
-    background-color: #2563EB;
-    color: white;
-    border-radius: 9px;
-    border: none;
-    font-weight: 600;
-}
+    .footer {
+        text-align: center;
+        color: #7b8794;
+        padding: 20px;
+        font-size: 13px;
+    }
 </style>
 """, unsafe_allow_html=True)
 
 
-# ==========================================
+# --------------------------------------------------
 # HELPER FUNCTIONS
-# ==========================================
+# --------------------------------------------------
 
-def metric_card(label, value):
-    st.markdown(
-        f"""
-        <div class="metric-card">
-            <div class="metric-label">{label}</div>
-            <div class="metric-value">{value}</div>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
+def parse_manual_numbers(text):
+    """Convert comma, semicolon, space or newline separated values."""
+
+    if not text.strip():
+        return []
+
+    values = re.split(r"[,;\s]+", text.strip())
+
+    numbers = []
+
+    for value in values:
+        if value:
+            try:
+                numbers.append(float(value))
+            except ValueError:
+                raise ValueError(
+                    f"Invalid value found: {value}"
+                )
+
+    return numbers
 
 
 def calculate_statistics(numbers):
+    """Calculate descriptive statistics."""
 
-    data = np.asarray(numbers, dtype=float)
-    n = len(data)
+    data = np.array(numbers, dtype=float)
 
-    mean = np.mean(data)
-    median = np.median(data)
+    if len(data) == 0:
+        raise ValueError("Please enter at least one number.")
 
-    frequency = Counter(data.tolist())
-    max_frequency = max(frequency.values())
+    if not np.all(np.isfinite(data)):
+        raise ValueError("Please enter only finite numeric values.")
 
-    if max_frequency == 1:
-        mode = "No mode"
+    frequency = Counter(data)
+    highest_frequency = max(frequency.values())
+
+    modes = [
+        value for value, count in frequency.items()
+        if count == highest_frequency
+    ]
+
+    if highest_frequency == 1:
+        mode_text = "No mode"
     else:
-        modes = [
-            value for value, count in frequency.items()
-            if count == max_frequency
-        ]
-        mode = ", ".join(f"{value:g}" for value in modes)
-
-    population_variance = np.var(data, ddof=0)
-    population_std = np.std(data, ddof=0)
-
-    if n > 1:
-        sample_variance = np.var(data, ddof=1)
-        sample_std = np.std(data, ddof=1)
-    else:
-        sample_variance = None
-        sample_std = None
+        mode_text = ", ".join(
+            str(round(value, 4)) for value in sorted(modes)
+        )
 
     q1 = np.percentile(data, 25)
-    q2 = np.percentile(data, 50)
+    median = np.median(data)
     q3 = np.percentile(data, 75)
 
-    return {
-        "Total Values": n,
-        "Mean": mean,
+    results = {
+        "Count": len(data),
+        "Sum": np.sum(data),
+        "Mean": np.mean(data),
         "Median": median,
-        "Mode": mode,
-        "Population Variance": population_variance,
-        "Population Standard Deviation": population_std,
-        "Sample Variance": sample_variance,
-        "Sample Standard Deviation": sample_std,
+        "Mode": mode_text,
         "Minimum": np.min(data),
         "Maximum": np.max(data),
         "Range": np.max(data) - np.min(data),
+        "Population Variance": np.var(data, ddof=0),
+        "Population Standard Deviation": np.std(data, ddof=0),
+        "Sample Variance": np.var(data, ddof=1) if len(data) > 1 else None,
+        "Sample Standard Deviation": np.std(data, ddof=1) if len(data) > 1 else None,
         "Q1": q1,
-        "Q2": q2,
+        "Q2": median,
         "Q3": q3,
         "IQR": q3 - q1
     }
 
+    return results
 
-# ==========================================
-# DATA VISUALIZATION
-# ==========================================
+
+def format_value(value):
+    """Format values safely for display and reports."""
+
+    if value is None:
+        return "Not available"
+
+    if isinstance(value, (float, np.floating)):
+        return f"{value:.4f}"
+
+    if isinstance(value, (int, np.integer)):
+        return str(value)
+
+    return str(value)
+
+
+# --------------------------------------------------
+# PDF REPORT GENERATOR
+# --------------------------------------------------
+
+def create_pdf_report(results, numbers):
+    """Generate a downloadable PDF statistics report."""
+
+    buffer = BytesIO()
+
+    document = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=40,
+        leftMargin=40,
+        topMargin=45,
+        bottomMargin=40
+    )
+
+    styles = getSampleStyleSheet()
+
+    title_style = ParagraphStyle(
+        "ReportTitle",
+        parent=styles["Title"],
+        fontSize=22,
+        textColor=colors.HexColor("#10243a"),
+        alignment=TA_CENTER,
+        spaceAfter=8
+    )
+
+    subtitle_style = ParagraphStyle(
+        "ReportSubtitle",
+        parent=styles["Normal"],
+        fontSize=10,
+        textColor=colors.HexColor("#526579"),
+        alignment=TA_CENTER,
+        spaceAfter=18
+    )
+
+    heading_style = ParagraphStyle(
+        "SectionHeading",
+        parent=styles["Heading2"],
+        fontSize=14,
+        textColor=colors.HexColor("#10243a"),
+        spaceBefore=14,
+        spaceAfter=8
+    )
+
+    story = []
+
+    story.append(Paragraph("StatIQ", title_style))
+    story.append(
+        Paragraph(
+            "Python Number &amp; Statistics Analyzer",
+            subtitle_style
+        )
+    )
+
+    story.append(
+        Paragraph(
+            f"Report generated: {datetime.now().strftime('%d-%m-%Y %H:%M:%S')}",
+            styles["Normal"]
+        )
+    )
+
+    story.append(Spacer(1, 15))
+
+    story.append(
+        Paragraph("Statistical Summary", heading_style)
+    )
+
+    table_data = [
+        ["Statistic", "Calculated Value"]
+    ]
+
+    for key, value in results.items():
+        table_data.append([
+            str(key),
+            format_value(value)
+        ])
+
+    statistics_table = Table(
+        table_data,
+        colWidths=[245, 245],
+        repeatRows=1
+    )
+
+    statistics_table.setStyle(
+        TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#10243a")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 9),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#d5deea")),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [
+                colors.white,
+                colors.HexColor("#f0f4f8")
+            ]),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ("TOPPADDING", (0, 0), (-1, -1), 7),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 7)
+        ])
+    )
+
+    story.append(statistics_table)
+
+    story.append(
+        Paragraph("Input Data", heading_style)
+    )
+
+    numbers_text = ", ".join(
+        format_value(float(number)) for number in numbers
+    )
+
+    # Keep the input-data section readable for large datasets.
+    if len(numbers_text) > 5000:
+        numbers_text = numbers_text[:5000] + " ... (truncated)"
+
+    story.append(
+        Paragraph(
+            numbers_text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"),
+            styles["BodyText"]
+        )
+    )
+
+    story.append(Spacer(1, 20))
+
+    story.append(
+        Paragraph(
+            "Generated using StatIQ – Python Number &amp; Statistics Analyzer",
+            subtitle_style
+        )
+    )
+
+    document.build(story)
+
+    buffer.seek(0)
+
+    return buffer.getvalue()
+
+
+# --------------------------------------------------
+# VISUALIZATION FUNCTIONS
+# --------------------------------------------------
 
 def display_visualizations(numbers, scatter_data=None):
 
-    data = np.asarray(numbers, dtype=float)
+    data = np.array(numbers, dtype=float)
 
-    st.divider()
-    st.header("📊 Data Visualization")
-
-    st.write(
-        "Explore your dataset using different statistical charts."
+    st.markdown(
+        '<p class="section-title">Data Visualizations</p>',
+        unsafe_allow_html=True
     )
 
-    # --------------------------------------
-    # 1. HISTOGRAM
-    # --------------------------------------
+    tab1, tab2, tab3 = st.tabs([
+        "Distribution Charts",
+        "Relationship & Density",
+        "Frequency Analysis"
+    ])
 
-    st.subheader("1. Histogram")
+    with tab1:
 
-    fig, ax = plt.subplots(figsize=(9, 4))
+        col1, col2 = st.columns(2)
 
-    ax.hist(
-        data,
-        bins="auto",
-        edgecolor="black",
-        alpha=0.8
-    )
+        with col1:
+            st.subheader("Histogram")
 
-    ax.set_title("Distribution of Values")
-    ax.set_xlabel("Values")
-    ax.set_ylabel("Frequency")
-    ax.grid(axis="y", alpha=0.2)
+            fig, ax = plt.subplots()
+            ax.hist(data, bins="auto", edgecolor="black")
+            ax.set_title("Histogram")
+            ax.set_xlabel("Values")
+            ax.set_ylabel("Frequency")
+            ax.grid(alpha=0.2)
 
-    st.pyplot(fig)
-    plt.close(fig)
+            st.pyplot(fig)
+            plt.close(fig)
 
-    st.caption(
-        "A histogram groups numerical values into intervals "
-        "and shows how frequently values occur."
-    )
+        with col2:
+            st.subheader("Box Plot")
 
-    # --------------------------------------
-    # 2. BOX PLOT
-    # --------------------------------------
+            fig, ax = plt.subplots()
+            ax.boxplot(data, patch_artist=True)
+            ax.set_title("Box Plot")
+            ax.set_ylabel("Values")
+            ax.grid(alpha=0.2)
 
-    st.subheader("2. Box Plot")
+            st.pyplot(fig)
+            plt.close(fig)
 
-    fig, ax = plt.subplots(figsize=(9, 4))
+    with tab2:
 
-    ax.boxplot(
-        data,
-        vert=False,
-        patch_artist=True
-    )
+        col1, col2 = st.columns(2)
 
-    ax.set_title("Box Plot - Data Spread")
-    ax.set_xlabel("Values")
-    ax.grid(axis="x", alpha=0.2)
+        with col1:
+            st.subheader("Scatter Plot")
 
-    st.pyplot(fig)
-    plt.close(fig)
+            if scatter_data is not None:
+                x_values = scatter_data["x"]
+                y_values = scatter_data["y"]
 
-    st.caption(
-        "A box plot displays quartiles, median, spread "
-        "and possible outliers."
-    )
+                fig, ax = plt.subplots()
+                ax.scatter(x_values, y_values, alpha=0.7)
+                ax.set_title("Scatter Plot")
+                ax.set_xlabel(scatter_data["x_name"])
+                ax.set_ylabel(scatter_data["y_name"])
+                ax.grid(alpha=0.2)
 
-    # --------------------------------------
-    # 3. FREQUENCY DISTRIBUTION
-    # --------------------------------------
+                st.pyplot(fig)
+                plt.close(fig)
 
-    st.subheader("3. Frequency Distribution")
+            else:
+                st.info(
+                    "Upload a CSV file containing at least two numeric "
+                    "columns to view the scatter plot."
+                )
 
-    if len(np.unique(data)) <= 30:
+        with col2:
+            st.subheader("Density Plot")
 
-        freq = pd.Series(data).value_counts().sort_index()
+            fig, ax = plt.subplots()
 
-        fig, ax = plt.subplots(figsize=(9, 4))
+            if len(data) > 1 and np.std(data) > 0:
+                sample = data[:2000]
 
-        ax.bar(
-            [str(x) for x in freq.index],
-            freq.values,
-            edgecolor="black"
-        )
+                try:
+                    from scipy.stats import gaussian_kde
 
-        ax.set_xlabel("Values")
-        ax.set_ylabel("Frequency")
-        ax.set_title("Frequency of Individual Values")
+                    density = gaussian_kde(sample)
 
-    else:
+                    x_range = np.linspace(
+                        np.min(sample),
+                        np.max(sample),
+                        200
+                    )
 
-        counts, bin_edges = np.histogram(
-            data,
-            bins="auto"
-        )
+                    ax.plot(
+                        x_range,
+                        density(x_range)
+                    )
 
-        labels = [
-            f"{bin_edges[i]:.2f} - {bin_edges[i + 1]:.2f}"
-            for i in range(len(counts))
-        ]
+                    ax.fill_between(
+                        x_range,
+                        density(x_range),
+                        alpha=0.2
+                    )
 
-        fig, ax = plt.subplots(figsize=(9, 4))
+                except Exception:
+                    ax.hist(
+                        sample,
+                        bins="auto",
+                        density=True,
+                        alpha=0.7
+                    )
 
-        ax.bar(
-            labels,
-            counts,
-            edgecolor="black"
-        )
+            else:
+                ax.hist(data, bins="auto", density=True)
 
-        ax.set_xlabel("Value Intervals")
-        ax.set_ylabel("Frequency")
-        ax.set_title("Grouped Frequency Distribution")
+            ax.set_title("Density Plot")
+            ax.set_xlabel("Values")
+            ax.set_ylabel("Density")
+            ax.grid(alpha=0.2)
 
-        ax.tick_params(axis="x", rotation=45)
+            st.pyplot(fig)
+            plt.close(fig)
 
-    ax.grid(axis="y", alpha=0.2)
-    fig.tight_layout()
+    with tab3:
 
-    st.pyplot(fig)
-    plt.close(fig)
+        col1, col2 = st.columns(2)
 
-    st.caption(
-        "This chart shows the number of occurrences of values "
-        "or value intervals."
-    )
+        with col1:
+            st.subheader("Frequency Distribution")
 
-    # --------------------------------------
-    # 4. SCATTER PLOT
-    # --------------------------------------
+            frequency = Counter(data)
+            sorted_values = sorted(frequency.keys())
+            counts = [frequency[value] for value in sorted_values]
 
-    st.subheader("4. Scatter Plot")
+            fig, ax = plt.subplots()
 
-    if scatter_data is not None:
-
-        x_values, y_values, x_name, y_name = scatter_data
-
-        fig, ax = plt.subplots(figsize=(9, 4))
-
-        ax.scatter(
-            x_values,
-            y_values,
-            alpha=0.6
-        )
-
-        ax.set_xlabel(x_name)
-        ax.set_ylabel(y_name)
-        ax.set_title("Relationship Between Two Variables")
-        ax.grid(alpha=0.2)
-
-        st.pyplot(fig)
-        plt.close(fig)
-
-        if len(x_values) >= 2 and np.std(x_values) > 0 and np.std(y_values) > 0:
-
-            correlation = np.corrcoef(
-                x_values,
-                y_values
-            )[0, 1]
-
-            st.metric(
-                "Pearson Correlation",
-                f"{correlation:.4f}"
+            ax.bar(
+                [str(value) for value in sorted_values],
+                counts,
+                edgecolor="black"
             )
 
-    else:
+            ax.set_title("Frequency Distribution")
+            ax.set_xlabel("Values")
+            ax.set_ylabel("Frequency")
+            ax.tick_params(axis="x", rotation=45)
+            ax.grid(axis="y", alpha=0.2)
 
-        st.info(
-            "Scatter Plot requires two numerical columns. "
-            "Upload a CSV file containing at least two numeric columns "
-            "to use this chart."
-        )
+            st.pyplot(fig)
+            plt.close(fig)
 
-    st.caption(
-        "A scatter plot helps explore the relationship between "
-        "two numerical variables."
-    )
+        with col2:
+            st.subheader("Cumulative Frequency Curve")
 
-    # --------------------------------------
-    # 5. DENSITY PLOT
-    # --------------------------------------
+            sorted_data = np.sort(data)
+            cumulative = np.arange(1, len(sorted_data) + 1)
 
-    st.subheader("5. Density Plot")
+            fig, ax = plt.subplots()
 
-    fig, ax = plt.subplots(figsize=(9, 4))
-
-    if len(data) == 1 or np.std(data) == 0:
-
-        ax.axvline(
-            data[0],
-            label="Single value / constant data"
-        )
-
-        ax.set_ylabel("Density")
-        ax.set_title("Density Plot")
-        ax.legend()
-
-    else:
-
-        sample = data
-
-        # Limit calculation work for very large datasets
-        if len(sample) > 2000:
-            rng = np.random.default_rng(42)
-            sample = rng.choice(
-                sample,
-                size=2000,
-                replace=False
+            ax.plot(
+                sorted_data,
+                cumulative,
+                marker="."
             )
 
-        spread = np.std(sample, ddof=1)
+            ax.set_title("Cumulative Frequency Curve")
+            ax.set_xlabel("Values")
+            ax.set_ylabel("Cumulative Frequency")
+            ax.grid(alpha=0.2)
 
-        bandwidth = 1.06 * spread * (len(sample) ** (-1 / 5))
-
-        if bandwidth <= 0:
-            bandwidth = spread / 10
-
-        x_grid = np.linspace(
-            np.min(data) - spread,
-            np.max(data) + spread,
-            250
-        )
-
-        density = np.zeros(len(x_grid))
-
-        # Gaussian Kernel Density Estimation
-        for value in sample:
-            density += np.exp(
-                -0.5 * ((x_grid - value) / bandwidth) ** 2
-            )
-
-        density /= (
-            len(sample) * bandwidth * np.sqrt(2 * np.pi)
-        )
-
-        ax.plot(
-            x_grid,
-            density,
-            linewidth=2,
-            label="Estimated density"
-        )
-
-        ax.fill_between(
-            x_grid,
-            density,
-            alpha=0.2
-        )
-
-        ax.set_ylabel("Density")
-        ax.set_title("Estimated Data Density")
-        ax.legend()
-
-    ax.set_xlabel("Values")
-    ax.grid(alpha=0.2)
-
-    st.pyplot(fig)
-    plt.close(fig)
-
-    st.caption(
-        "A density plot provides a smoothed view of the "
-        "distribution of numerical values."
-    )
-
-    # --------------------------------------
-    # 6. CUMULATIVE FREQUENCY
-    # --------------------------------------
-
-    st.subheader("6. Cumulative Frequency Curve")
-
-    sorted_data = np.sort(data)
-
-    cumulative_frequency = np.arange(
-        1,
-        len(sorted_data) + 1
-    )
-
-    cumulative_percentage = (
-        cumulative_frequency / len(sorted_data)
-    ) * 100
-
-    fig, ax = plt.subplots(figsize=(9, 4))
-
-    ax.plot(
-        sorted_data,
-        cumulative_percentage,
-        marker=".",
-        linewidth=2
-    )
-
-    ax.set_title("Cumulative Frequency Curve")
-    ax.set_xlabel("Values")
-    ax.set_ylabel("Cumulative Percentage (%)")
-    ax.set_ylim(0, 105)
-    ax.grid(alpha=0.3)
-
-    st.pyplot(fig)
-    plt.close(fig)
-
-    st.caption(
-        "This curve shows the percentage of observations "
-        "that are less than or equal to each value."
-    )
+            st.pyplot(fig)
+            plt.close(fig)
 
 
-# ==========================================
-# DISPLAY STATISTICS
-# ==========================================
+# --------------------------------------------------
+# STATISTICS DISPLAY
+# --------------------------------------------------
 
 def display_statistics(numbers, scatter_data=None):
 
+    if len(numbers) == 0:
+        st.warning("No data available.")
+        return
+
+    if len(numbers) == 1:
+        st.info(
+            "Only one value is available. Sample variance and sample "
+            "standard deviation cannot be calculated."
+        )
+
     results = calculate_statistics(numbers)
 
-    st.divider()
-    st.header("📊 Statistical Results")
-
-    st.info(
-        f"Total valid numbers analyzed: "
-        f"{results['Total Values']:,}"
+    st.markdown(
+        '<p class="section-title">Statistical Results</p>',
+        unsafe_allow_html=True
     )
 
-    # Main statistics
-
-    cols = st.columns(3)
+    metric_columns = st.columns(4)
 
     main_metrics = [
-        ("Mean", f"{results['Mean']:.4f}"),
-        ("Median", f"{results['Median']:.4f}"),
+        ("Count", results["Count"]),
+        ("Mean", results["Mean"]),
+        ("Median", results["Median"]),
         ("Mode", results["Mode"])
     ]
 
-    for col, (label, value) in zip(cols, main_metrics):
-        with col:
-            metric_card(label, value)
+    for column, (label, value) in zip(metric_columns, main_metrics):
+        column.metric(label, format_value(value))
 
-    # Variance and standard deviation
+    metric_columns = st.columns(4)
 
-    st.subheader("📐 Variance & Standard Deviation")
-
-    cols = st.columns(2)
-
-    with cols[0]:
-        metric_card(
-            "Population Variance",
-            f"{results['Population Variance']:.4f}"
-        )
-
-    with cols[1]:
-        metric_card(
-            "Population Standard Deviation",
-            f"{results['Population Standard Deviation']:.4f}"
-        )
-
-    cols = st.columns(2)
-
-    with cols[0]:
-        value = results["Sample Variance"]
-        metric_card(
-            "Sample Variance",
-            f"{value:.4f}" if value is not None else "N/A"
-        )
-
-    with cols[1]:
-        value = results["Sample Standard Deviation"]
-        metric_card(
-            "Sample Standard Deviation",
-            f"{value:.4f}" if value is not None else "N/A"
-        )
-
-    # Additional statistics
-
-    st.subheader("📋 Additional Statistics")
-
-    additional = [
+    other_metrics = [
         ("Minimum", results["Minimum"]),
         ("Maximum", results["Maximum"]),
         ("Range", results["Range"]),
-        ("Q1", results["Q1"]),
-        ("Q2", results["Q2"]),
-        ("Q3", results["Q3"]),
         ("IQR", results["IQR"])
     ]
 
-    cols = st.columns(3)
+    for column, (label, value) in zip(metric_columns, other_metrics):
+        column.metric(label, format_value(value))
 
-    for index, (label, value) in enumerate(additional):
-        with cols[index % 3]:
-            metric_card(label, f"{value:.4f}")
+    st.subheader("Complete Statistics Table")
 
-    # Visualizations
+    results_df = pd.DataFrame({
+        "Statistic": list(results.keys()),
+        "Value": [format_value(value) for value in results.values()]
+    })
 
-    display_visualizations(numbers, scatter_data)
-
-    # Download report
-
-    st.divider()
-    st.subheader("⬇️ Download Statistics Report")
-
-    result_df = pd.DataFrame(
-        list(results.items()),
-        columns=["Metric", "Value"]
+    st.dataframe(
+        results_df,
+        use_container_width=True,
+        hide_index=True
     )
 
-    csv_data = result_df.to_csv(
-        index=False
-    ).encode("utf-8")
+    # CSV DOWNLOAD
+    csv_data = results_df.to_csv(index=False).encode("utf-8")
 
     st.download_button(
-        "Download Results as CSV",
+        label="⬇️ Download CSV Report",
         data=csv_data,
-        file_name="statistics_report.csv",
-        mime="text/csv"
+        file_name="statiq_statistics_report.csv",
+        mime="text/csv",
+        use_container_width=True
+    )
+
+    # PDF DOWNLOAD
+    pdf_data = create_pdf_report(results, numbers)
+
+    st.download_button(
+        label="📄 Download PDF Report",
+        data=pdf_data,
+        file_name="statiq_statistics_report.pdf",
+        mime="application/pdf",
+        use_container_width=True
+    )
+
+    st.divider()
+
+    display_visualizations(
+        numbers,
+        scatter_data=scatter_data
     )
 
 
-# ==========================================
-# SIDEBAR
-# ==========================================
+# --------------------------------------------------
+# SIDEBAR NAVIGATION
+# --------------------------------------------------
 
-st.sidebar.markdown("## 📊 StatIQ")
-st.sidebar.caption("NUMBER & STATISTICS ANALYZER")
-st.sidebar.divider()
+st.sidebar.title("📊 StatIQ")
+
+st.sidebar.caption(
+    "Python Number & Statistics Analyzer"
+)
 
 page = st.sidebar.radio(
-    "MAIN MENU",
+    "Navigation",
     [
-        "🏠 Dashboard",
-        "🔢 Number Analyzer",
-        "📈 Statistics Calculator"
+        "Dashboard",
+        "Number Analyzer",
+        "Statistics Calculator"
     ]
 )
 
 st.sidebar.divider()
-st.sidebar.caption("Built with Python & Streamlit")
+
+st.sidebar.markdown(
+    "**Technologies Used**"
+)
+
+st.sidebar.write("🐍 Python")
+st.sidebar.write("📊 Streamlit")
+st.sidebar.write("🔢 NumPy")
+st.sidebar.write("🐼 Pandas")
+st.sidebar.write("📈 Matplotlib")
+st.sidebar.write("📄 ReportLab")
 
 
-# ==========================================
+# --------------------------------------------------
 # DASHBOARD
-# ==========================================
+# --------------------------------------------------
 
-if page == "🏠 Dashboard":
+if page == "Dashboard":
 
     st.markdown(
-        '<div class="main-title">Welcome to StatIQ 👋</div>',
+        '<p class="main-title">StatIQ</p>',
         unsafe_allow_html=True
     )
 
     st.markdown(
-        '<div class="subtitle">'
-        'Your interactive number and data analytics workspace.'
-        '</div>',
+        '<p class="subtitle">Python Number & Statistics Analyzer</p>',
         unsafe_allow_html=True
     )
+
+    st.divider()
+
+    st.markdown("### Welcome to StatIQ! 👋")
+
+    st.write(
+        """
+        StatIQ is a Python-based data analysis web application.
+
+        It helps users analyze numerical datasets, calculate important
+        statistical measures and understand data through visualizations.
+        """
+    )
+
+    st.markdown("### What can you do with StatIQ?")
 
     col1, col2 = st.columns(2)
 
     with col1:
-
-        st.subheader("🔢 Number Analyzer")
-
-        st.write(
-            "Analyze individual numbers and explore "
-            "their mathematical properties."
-        )
+        st.markdown("""
+        <div class="info-card">
+            <h4>🔢 Number Analyzer</h4>
+            <p>Analyze numbers entered manually or uploaded through CSV files.</p>
+        </div>
+        """, unsafe_allow_html=True)
 
         st.markdown("""
-        - Positive, Negative and Zero
-        - Even and Odd
-        - Digit Count and Sum
-        - Reverse Number
-        - Palindrome Detection
-        - Digit Frequency
-        """)
+        <div class="info-card">
+            <h4>📈 Data Visualization</h4>
+            <p>Explore data using histograms, box plots, scatter plots and more.</p>
+        </div>
+        """, unsafe_allow_html=True)
+
+        st.markdown("""
+        <div class="info-card">
+            <h4>📄 PDF Reports</h4>
+            <p>Download your calculated statistical results as a PDF report.</p>
+        </div>
+        """, unsafe_allow_html=True)
 
     with col2:
-
-        st.subheader("📈 Statistics Calculator")
-
-        st.write(
-            "Analyze datasets using statistical calculations "
-            "and six different visualizations."
-        )
+        st.markdown("""
+        <div class="info-card">
+            <h4>📊 Statistics Calculator</h4>
+            <p>Calculate mean, median, mode, variance and standard deviation.</p>
+        </div>
+        """, unsafe_allow_html=True)
 
         st.markdown("""
-        - Manual Input and CSV Upload
-        - Mean, Median and Mode
-        - Variance and Standard Deviation
-        - Quartiles and IQR
-        - Six Data Visualizations
-        - Downloadable Reports
-        """)
+        <div class="info-card">
+            <h4>📁 CSV Analysis</h4>
+            <p>Upload datasets and select numeric columns for analysis.</p>
+        </div>
+        """, unsafe_allow_html=True)
 
-    st.divider()
+        st.markdown("""
+        <div class="info-card">
+            <h4>⬇️ CSV Reports</h4>
+            <p>Export your statistical results as downloadable CSV files.</p>
+        </div>
+        """, unsafe_allow_html=True)
 
-    st.subheader("How to Get Started")
+    st.markdown("### Statistical Measures")
+
+    st.write(
+        """
+        - Mean
+        - Median
+        - Mode
+        - Population Variance
+        - Population Standard Deviation
+        - Sample Variance
+        - Sample Standard Deviation
+        - Minimum and Maximum
+        - Range
+        - Quartiles and Interquartile Range
+        """
+    )
 
     st.info(
-        "Choose a tool from the sidebar to begin your analysis."
+        "Select Number Analyzer or Statistics Calculator from the sidebar "
+        "to get started."
     )
 
-    st.caption("StatIQ | Analyze • Calculate • Understand")
 
-
-# ==========================================
+# --------------------------------------------------
 # NUMBER ANALYZER
-# ==========================================
+# --------------------------------------------------
 
-elif page == "🔢 Number Analyzer":
+elif page == "Number Analyzer":
 
     st.markdown(
-        '<div class="main-title">🔢 Number Analyzer</div>',
+        '<p class="main-title">Number Analyzer</p>',
         unsafe_allow_html=True
     )
 
     st.markdown(
-        '<div class="subtitle">'
-        'Explore the properties of any integer.'
-        '</div>',
+        '<p class="subtitle">Enter numbers or upload a CSV dataset.</p>',
         unsafe_allow_html=True
     )
 
-    number = st.number_input(
-        "Enter an integer",
-        value=0,
-        step=1,
-        format="%d"
-    )
-
-    if st.button("Analyze Number", type="primary"):
-
-        number = int(number)
-        digits = str(abs(number))
-
-        if number > 0:
-            st.success("Positive Number")
-        elif number < 0:
-            st.warning("Negative Number")
-        else:
-            st.info("Zero")
-
-        number_type = "Even" if number % 2 == 0 else "Odd"
-
-        digit_count = len(digits)
-        digit_sum = sum(int(d) for d in digits)
-
-        even_count = sum(
-            int(d) % 2 == 0 for d in digits
-        )
-
-        odd_count = digit_count - even_count
-
-        reversed_number = int(digits[::-1])
-
-        if number < 0:
-            reversed_number = -reversed_number
-
-        is_palindrome = (
-            number >= 0 and number == reversed_number
-        )
-
-        st.divider()
-        st.subheader("Analysis Results")
-
-        cols = st.columns(3)
-
-        with cols[0]:
-            metric_card("Number Type", number_type)
-
-        with cols[1]:
-            metric_card("Digit Count", digit_count)
-
-        with cols[2]:
-            metric_card("Digit Sum", digit_sum)
-
-        cols = st.columns(3)
-
-        with cols[0]:
-            metric_card("Even Digits", even_count)
-
-        with cols[1]:
-            metric_card("Odd Digits", odd_count)
-
-        with cols[2]:
-            metric_card("Reverse Number", reversed_number)
-
-        if is_palindrome:
-            st.success("✔ This is a Palindrome Number.")
-        else:
-            st.warning("This is not a Palindrome Number.")
-
-        st.subheader("Digit Frequency")
-
-        digit_frequency = Counter(digits)
-
-        frequency_df = pd.DataFrame(
-            {
-                "Digit": list(digit_frequency.keys()),
-                "Frequency": list(digit_frequency.values())
-            }
-        )
-
-        st.bar_chart(
-            frequency_df.set_index("Digit")
-        )
-
-
-# ==========================================
-# STATISTICS CALCULATOR
-# ==========================================
-
-elif page == "📈 Statistics Calculator":
-
-    st.markdown(
-        '<div class="main-title">📈 Statistics Calculator</div>',
-        unsafe_allow_html=True
-    )
-
-    st.markdown(
-        '<div class="subtitle">'
-        'Analyze small or large numerical datasets.'
-        '</div>',
-        unsafe_allow_html=True
-    )
-
-    method = st.radio(
-        "Select your input method",
-        ["Manual Input", "CSV File Upload"],
+    input_method = st.radio(
+        "Choose your input method",
+        ["Manual Input", "CSV Upload"],
         horizontal=True
     )
 
-    numbers = None
+    numbers = []
     scatter_data = None
 
-    # --------------------------------------
-    # MANUAL INPUT
-    # --------------------------------------
+    if input_method == "Manual Input":
 
-    if method == "Manual Input":
+        st.subheader("Enter Your Numbers")
 
-        st.subheader("Enter Your Dataset")
-
-        user_input = st.text_area(
-            "Enter numbers separated by commas, spaces or new lines:",
-            placeholder="10, 20, 30, 40, 50",
-            height=120
+        manual_input = st.text_area(
+            "Enter numbers separated by commas, spaces, semicolons or new lines:",
+            placeholder="Example: 10, 20, 30, 40, 50",
+            height=150
         )
 
-        if st.button("Calculate Statistics", type="primary"):
+        if st.button(
+            "Analyze Numbers",
+            type="primary",
+            use_container_width=True
+        ):
 
             try:
+                numbers = parse_manual_numbers(manual_input)
 
-                if not user_input.strip():
-                    st.error("Please enter some numbers.")
-
+                if len(numbers) == 0:
+                    st.warning("Please enter some numbers.")
                 else:
+                    st.session_state["analyzed_numbers"] = numbers
+                    st.session_state["analyzed_scatter"] = None
 
-                    values = re.split(
-                        r"[,;\s]+",
-                        user_input.strip()
-                    )
+            except ValueError as error:
+                st.error(str(error))
 
-                    numbers = [
-                        float(value) for value in values
-                    ]
-
-                    if not np.all(np.isfinite(numbers)):
-                        raise ValueError
-
-            except ValueError:
-
-                numbers = None
-
-                st.error(
-                    "Invalid input. Please enter only valid numbers."
-                )
-
-    # --------------------------------------
-    # CSV UPLOAD
-    # --------------------------------------
+        if "analyzed_numbers" in st.session_state:
+            numbers = st.session_state["analyzed_numbers"]
+            scatter_data = st.session_state.get("analyzed_scatter")
 
     else:
 
-        st.subheader("Upload Your Dataset")
+        st.subheader("Upload CSV Dataset")
 
         uploaded_file = st.file_uploader(
             "Choose a CSV file",
@@ -838,10 +797,11 @@ elif page == "📈 Statistics Calculator":
         if uploaded_file is not None:
 
             try:
-
                 df = pd.read_csv(uploaded_file)
 
-                st.write("Dataset Preview")
+                st.success("CSV file uploaded successfully!")
+
+                st.subheader("Dataset Preview")
 
                 st.dataframe(
                     df.head(10),
@@ -853,100 +813,163 @@ elif page == "📈 Statistics Calculator":
                 ).columns.tolist()
 
                 if not numeric_columns:
-
                     st.error(
-                        "No numeric columns found in this CSV."
+                        "No numeric columns found in this CSV file."
                     )
 
                 else:
 
                     selected_column = st.selectbox(
-                        "Select the column for statistical analysis",
+                        "Select the numeric column to analyze:",
                         numeric_columns
                     )
 
-                    scatter_data = None
+                    numbers = (
+                        pd.to_numeric(
+                            df[selected_column],
+                            errors="coerce"
+                        )
+                        .dropna()
+                        .tolist()
+                    )
 
                     if len(numeric_columns) >= 2:
 
-                        st.write("Scatter Plot Settings")
+                        st.subheader("Scatter Plot Configuration")
 
                         x_column = st.selectbox(
                             "Select X-axis column",
                             numeric_columns,
-                            index=0
+                            key="scatter_x"
                         )
-
-                        y_options = [
-                            column for column in numeric_columns
-                            if column != x_column
-                        ]
 
                         y_column = st.selectbox(
                             "Select Y-axis column",
-                            y_options
+                            numeric_columns,
+                            index=1,
+                            key="scatter_y"
                         )
 
-                        paired_data = df[
+                        scatter_df = df[
                             [x_column, y_column]
                         ].apply(
                             pd.to_numeric,
                             errors="coerce"
-                        )
-
-                        paired_data = paired_data.replace(
-                            [np.inf, -np.inf],
-                            np.nan
                         ).dropna()
 
-                        if not paired_data.empty:
+                        if not scatter_df.empty:
+                            scatter_data = {
+                                "x": scatter_df[x_column].tolist(),
+                                "y": scatter_df[y_column].tolist(),
+                                "x_name": x_column,
+                                "y_name": y_column
+                            }
 
-                            scatter_data = (
-                                paired_data[x_column].to_numpy(),
-                                paired_data[y_column].to_numpy(),
-                                x_column,
-                                y_column
-                            )
+                    st.write(
+                        f"Selected column: **{selected_column}**"
+                    )
+
+                    st.write(
+                        f"Valid numeric values: **{len(numbers)}**"
+                    )
 
                     if st.button(
-                        "Analyze Dataset",
-                        type="primary"
+                        "Analyze CSV Data",
+                        type="primary",
+                        use_container_width=True
                     ):
 
-                        selected_data = pd.to_numeric(
-                            df[selected_column],
-                            errors="coerce"
-                        )
-
-                        selected_data = selected_data.replace(
-                            [np.inf, -np.inf],
-                            np.nan
-                        )
-
-                        numbers = selected_data.dropna().tolist()
-
-                        if not numbers:
-                            st.error(
-                                "No valid numbers found in this column."
+                        if len(numbers) == 0:
+                            st.warning(
+                                "The selected column has no valid numbers."
                             )
+                        else:
+                            st.session_state["analyzed_numbers"] = numbers
+                            st.session_state["analyzed_scatter"] = scatter_data
+
+                if "analyzed_numbers" in st.session_state:
+                    if st.button("Clear Previous Analysis"):
+                        del st.session_state["analyzed_numbers"]
+                        if "analyzed_scatter" in st.session_state:
+                            del st.session_state["analyzed_scatter"]
+                        st.rerun()
 
             except Exception as error:
+                st.error(f"Unable to read CSV file: {error}")
 
-                st.error(
-                    f"Unable to read CSV: {error}"
-                )
+            if "analyzed_numbers" in st.session_state:
+                numbers = st.session_state["analyzed_numbers"]
+                scatter_data = st.session_state.get("analyzed_scatter")
 
-    # --------------------------------------
-    # DISPLAY RESULTS
-    # --------------------------------------
+    if numbers:
+        st.divider()
+        display_statistics(numbers, scatter_data)
 
-    if numbers is not None and len(numbers) > 0:
+
+# --------------------------------------------------
+# STATISTICS CALCULATOR
+# --------------------------------------------------
+
+elif page == "Statistics Calculator":
+
+    st.markdown(
+        '<p class="main-title">Statistics Calculator</p>',
+        unsafe_allow_html=True
+    )
+
+    st.markdown(
+        '<p class="subtitle">Calculate statistical measures from your dataset.</p>',
+        unsafe_allow_html=True
+    )
+
+    st.write(
+        """
+        Enter numerical values below to calculate descriptive statistics
+        and generate visual reports.
+        """
+    )
+
+    calculator_input = st.text_area(
+        "Enter numerical values:",
+        placeholder="Example: 12, 15, 18, 20, 25, 30",
+        height=150
+    )
+
+    if st.button(
+        "Calculate Statistics",
+        type="primary",
+        use_container_width=True
+    ):
+
+        try:
+            calculator_numbers = parse_manual_numbers(
+                calculator_input
+            )
+
+            if len(calculator_numbers) == 0:
+                st.warning("Please enter at least one number.")
+            else:
+                st.session_state["calculator_numbers"] = calculator_numbers
+
+        except ValueError as error:
+            st.error(str(error))
+
+    if "calculator_numbers" in st.session_state:
+
+        st.divider()
 
         display_statistics(
-            numbers,
-            scatter_data
+            st.session_state["calculator_numbers"]
         )
 
-    elif numbers is not None:
 
-        st.error("Dataset is empty.")
+# --------------------------------------------------
+# FOOTER
+# --------------------------------------------------
+
+st.markdown("---")
+
+st.markdown(
+    '<p class="footer">StatIQ | Python Number & Statistics Analyzer</p>',
+    unsafe_allow_html=True
+)
